@@ -30,3 +30,4 @@ clients/python/.pytest_cache/
 clients/python/.venv/
 clients/python/src/*.egg-info/
 clients/python/build/
+.DS_Store
