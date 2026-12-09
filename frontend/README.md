@@ -14,11 +14,15 @@ UI 顯示 backend 嘅 equity latest-state 同 bounded synthetic news metadata；
 | `npm run build` | `tsc -b` 型別檢查 + `vite build` 輸出到 `dist/` |
 | `npm run preview` | 用 production build 喺 `http://localhost:4173` 預覽（同樣有 `/api` proxy） |
 | `npm run lint` | oxlint（包括 react hooks 同 jsx-a11y 規則） |
-| `npm test` | vitest：poller、pricePoller、狀態 reducer、flash、API client 同 price／news table SSR |
+| `npm test` | vitest：poller、pricePoller、狀態 reducer、flash、API client、price／news table SSR，以及 React DOM／jsdom UI regression |
 
 Backend 要先行（`dotnet run`，預設 `http://localhost:5080`）；UI 會顯示「BACKEND DISCONNECTED」並自動重試，唔會白畫面。
 
 Grid 提供 server-side sorting／filters、技術欄位 visibility 同 CSV。Filter／sort／page-size 轉換會重設頁碼。Pause 只停價格自動刷新，health／sources monitoring 繼續；暫停時 query 改變仍查一次，Resume 即時刷新。CSV 係 request-time data，唔係 paused 畫面副本；Excel 匯入 INSTRUMENT 應選文字型別。格式、row cap 同使用限制見根目錄 README §12。
+
+Prices 九個資料欄可用 header 右邊獨立 handle 拖曳，或 Tab focus 後用左右方向鍵調整（每次 10 px）；唔觸發排序或 API request。欄寬按 stable ID 保留至 reload，唔受 polling／query／hide/show 影響；`Columns` → `RESET COLUMN WIDTHS` 只還原欄寬。窄畫面喺 grid 內水平捲動，唔壓縮其他資料欄。
+
+選取 row 才顯示 Instrument Explorer；Close 清除 selection／highlight、釋放 grid 空間及取消 detail requests，舊 response 唔會重開 panel。Focus 返回原行（不可用時返回 grid），其他 query／display 設定保持不變；可重新選取同一行。已開啟時換 instrument 保留同一個固定高度 panel，loading 只喺內容區顯示。
 
 EQUITIES／NEWS 可切換；news 用獨立 publication time、category、headline 同 details，冇 news CSV。新聞來源連線狀態同文章時間分開顯示。
 

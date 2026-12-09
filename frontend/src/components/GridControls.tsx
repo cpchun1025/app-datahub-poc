@@ -17,6 +17,7 @@ interface GridControlsProps {
   onPaused: (paused: boolean) => void
   columns: TechnicalColumns
   onColumns: (columns: TechnicalColumns) => void
+  onResetColumnWidths: () => void
   exportDisabled: boolean
 }
 
@@ -91,6 +92,7 @@ export function GridControls(props: GridControlsProps) {
                 {columnLabels[key]}
               </label>
             ))}
+            <button type="button" className="btn" onClick={props.onResetColumnWidths}>RESET COLUMN WIDTHS</button>
           </div>
         </details>
         <button className="btn" type="button" aria-pressed={props.paused} onClick={() => props.onPaused(!props.paused)}>

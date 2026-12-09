@@ -1180,7 +1180,7 @@ Client **必須**用以下欄位判斷數據係咪可信，而唔係只睇 `rece
 | `styles/` | `theme.css`（design tokens）、`app.css`（版面同組件樣式） |
 | `config.ts`、`main.tsx`、`App.tsx` | build-time 設定同 UI 常數；入口（`StrictMode` + `ErrorBoundary`）；頁面組合同 query／選取／頁碼 state |
 
-邏輯盡量放喺 `lib/`（polling 結果套用、flash 計算、格式化、狀態文字）。Frontend 的 vitest 測試涵蓋邏輯、`fetch` client 同 table React SSR markup；**冇用 DOM／jsdom**，過往畫面互動由 Playwright 驅動 Chromium 驗證（§11）。
+邏輯盡量放喺 `lib/`（polling 結果套用、flash 計算、格式化、狀態文字）。Frontend 的 vitest 測試涵蓋邏輯、`fetch` client 同 table React SSR markup；`App.test.tsx` 另用 React DOM／jsdom 做離線互動 regression，其他 tests 維持 Node 環境。實際 layout／pointer 操作另由 browser 驗證（§11）。
 
 ### 9.2 Theme
 
@@ -1232,9 +1232,9 @@ Client **必須**用以下欄位判斷數據係咪可信，而唔係只睇 `rece
 | `Banners` | `BACKEND UNREACHABLE`（紅，`role="alert"`，附最後收到資料嘅時間、重試間隔同 `Down for …` 計時）；`API ERROR`（黃，`role="alert"`，backend 有回應但 request 失敗）；EQUITIES 顯示 price sources 未 Live 警告 | connection state、`/api/sources` |
 | `Toolbar` | `SOURCE` 下拉；`INSTRUMENT` 搜尋（debounce 300 ms，最長 64 字元）；`Refresh snapshot: all`／`<sourceId>`；`Save checkpoint`；最近一次 action 結果（15 秒後自動消失） | 觸發 §8.5 嘅 admin endpoints |
 | `SourcePanel` | 每個來源一行：status badge、`sourceId`（撳一下設為 filter，再撳取消）、`MOCK` 標記、kind、records、last snapshot／last update（附相對 `serverTimeUtc` 嘅 age）、next snapshot、備註（`SNAPSHOT RUNNING`、`RESTORED, AWAITING SNAPSHOT`、`RESTORED → RESYNCED`、`ERR: …`）；mock 來源有 `Outage 20s` 按鈕 | `/api/sources` |
-| `GridControls` | Currency／status／price bounds、reset、技術欄 visibility、Pause／Resume、`DISPLAY PAUSED`、兩種 CSV export 同 request-time／Excel 提示；export 失敗用 alert 顯示 | 更新 backend query／本地 display state；`/api/prices/export.csv` |
+| `GridControls` | Currency／status／price bounds、reset、技術欄 visibility、獨立 `RESET COLUMN WIDTHS`、Pause／Resume、`DISPLAY PAUSED`、兩種 CSV export 同 request-time／Excel 提示；export 失敗用 alert 顯示 | 更新 backend query／本地 display state；`/api/prices/export.csv` |
 | `PricesTable` | 預設 9 個資料欄加 1 個填位欄：SOURCE、INSTRUMENT、PRICE、CHG、CCY、SOURCE TIME、RECEIVED、REV、STATUS。前述六個可排序欄（除 CHG／REV／STATUS）有 header button、indicator 同 `aria-sort`；SOURCE TIME／RECEIVED／REV 可隱藏。價格按來源 `priceDecimals` 格式化；時間以 UTC 顯示到毫秒；唔在 browser 排序 | `/api/prices` |
-| `PriceDetail` | 已選取 row 嘅完整資料：原始 JSON 價格（`raw …`）、毫秒時間、REV、STATUS；冇選取時顯示操作提示（保留高度，版面唔會跳） | 同上 |
+| `InstrumentExplorer`／`PriceDetail` | 只喺已選取 row 時顯示 Explorer；Close 清除 selection／highlight 並釋放 grid 空間。Diagnostics 內嘅 `PriceDetail` 顯示原始 JSON 價格（`raw …`）、毫秒時間、REV、STATUS | Instrument APIs；Diagnostics 用 selected price row |
 | `Pagination` | 顯示範圍（`ROWS a–b OF n`）、首頁／上頁／下頁／尾頁、`PAGE p / n`、`PER PAGE`（25／50／100／200）、`LOADING…` | 同上 |
 | `StatusBar` | `UI REFRESH`（價格表最近成功更新時間，附 polling 間隔或 `DISPLAY PAUSED`）、`ROWS`（`totalCount`）、`CHECKPOINT`（`OK`／`NONE YET`／`SAVING…`／`ERROR ×n`／`DISABLED`／`UNKNOWN`，附時間、筆數、大小、耗時，同 `restored at startup`）、`ERRORS`（request 失敗、checkpoint 保存失敗、來源 `lastError`；冇就 `NONE`） | `/api/health`、`/api/sources`、prices state |
 | `ErrorBoundary` | React render 例外時顯示 `UI ERROR` 同 reload 按鈕，避免白畫面 | — |
@@ -1315,6 +1315,10 @@ stateDiagram-v2
 
 **Query／頁碼 state**（`App.tsx`）：filter、sort、搜尋或每頁筆數一變，頁碼自動回到第 1 頁；新 query key 要寫返 state，來回切換唔會復活舊頁碼／選取。資料集縮細令頁碼超出範圍時自動跳去最後一頁。Search／currency／price bounds debounce 300 ms，bounds 保留字串，唔先轉 JS number。Reset 清除全部 filters、回 source ASC／第 1 頁，但保留 page-size、columns 同 pause。Column visibility／pause 係 session display state，唔入 checkpoint，亦唔持久保存到 browser storage。
 
+**欄寬**：`lib/grid.ts` 嘅 `priceColumns` 定義九個 stable ID、原有 `ch + 16px` 預設寬度及各欄最小 px 寬度。`App` 另存 `ColumnWidths` map，唔屬於 API query key。`PricesTable` 由同一份可見欄定義產生 `colgroup` 同 headers；table 寬度至少係 viewport／1000 px／可見欄寬總和嘅最大值，最尾填位欄吸收剩餘空間，拉闊資料欄唔壓縮其他資料欄。超出 viewport 喺 `.prices-scroll` 內水平捲動。
+
+Resize handle 同 sort button 係獨立控件；Pointer Capture 處理拖曳，pointer up／cancel／lost capture 清除 drag state，unmount 釋放 capture，冇 document-level listeners。Keyboard 左右鍵每次調整 10 px，兩種方式都夾住最小寬度，唔觸發 sort／row selection／API request。Map 喺 polling、filters／sort／page 改變及 hide/show 後保留；`Columns` → `RESET COLUMN WIDTHS` 只清空 width map，唔改 visibility／query／pause／selection。只保留至本頁生命週期結束，唔用 browser storage 或 checkpoint。
+
 ### 9.5 價格變動（flash）嘅語義
 
 > UI 顯示嘅 ▲／▼ 係**兩次 UI polling 之間嘅淨變動**，唔係每個 tick。畫面上嘅 panel 備註（`net change between UI polls, not every tick`）同 status bar 嘅 tooltip 都有寫明。
@@ -1371,6 +1375,7 @@ stateDiagram-v2
 - 狀態唔係淨靠顏色（glyph + 文字 + hint，§9.3）；`BACKEND UNREACHABLE` 同 `API ERROR` banner 用 `role="alert"`；變暗嘅表格設 `aria-busy`；`CHG` 欄有 screen reader 專用文字；每秒更新嘅 `Down for …` 計時用 `aria-hidden`，避免 screen reader 每秒重讀。
 - Focus 外框係 2 px cyan；Toolbar 嘅 admin 按鈕停用時，tooltip 會解釋原因（例如 `Backend is unreachable.`、`Admin endpoints are disabled on this backend …`、`Another action is running.`）。
 - 尊重 `prefers-reduced-motion`（§9.5）。
+- 每個資料欄嘅 resize button 有 `Resize <LABEL> column` accessible label，可 Tab focus 後用 `←`／`→` 調整。Explorer Close 有 `aria-label="Close instrument explorer"`，原生 button 支援 Enter／Space，同樣使用 cyan focus indicator；關閉後 focus 返回原選取行，原行已不存在時返回目前 roving row 或 Prices grid 容器。
 - **未驗證**：screen reader 實測、顏色對比度量度、Chromium 以外嘅瀏覽器（§11.3）。
 
 ### 9.9 CSV monitoring 同 instrument explorer
@@ -1383,6 +1388,16 @@ Instrument Explorer 只喺使用者選取 instrument 後，向 `GET /api/instrum
 及 `/memberships` 讀取分頁資料；observations 依 source 分列，唔做跨來源合併。Membership
 係獨立 product，顯示 `IndexId`、0–1 fraction weight、effective date 同 composition source
 status。Detail requests 同 prices query 分開，唔會改變價格表 query 語義。
+
+未選取時 Explorer 唔掛載；Close 只清除 selection，保留 filters／sort／page／visibility／pause。
+Explorer 已開啟時換 instrument，同一個 panel 保持掛載（冇以 instrumentId 做 React `key`），
+標題同 row highlight 即時切換；每次切換開新 request generation，detail 頁數同 response
+只屬於該 generation，所以 loading 期間只顯示 loading，唔會將舊 instrument 資料當成新資料。
+開啟時 panel 固定高度（`34vh`，窄螢幕 `42vh`），loading／empty／error 期間 Prices grid
+唔會一縮一展；切換唔移動 focus，亦唔強制捲動。換 instrument、關閉或離開 Equities 時，
+effect cleanup abort 兩個 detail requests；成功及失敗路徑均檢查 abort signal，遲到結果唔可以
+重開 panel 或覆寫之後嘅選取。同一 instrument 可再次開啟，重新讀取 detail；Close 唔依賴
+loading／error／empty 或 cached response 成功，亦唔改 prices polling 或 connectivity monitoring。
 
 ---
 
@@ -1583,7 +1598,7 @@ Compose project 名係 `datahub-poc`，只有兩個 service，**冇 Redis／Post
 | Mock upstream | `MockUpstreamTests`（12） | 固定 seed 可重現；revision 嚴格遞增；poll 只回 cursor 之後嘅變動；subscriber 按序收到每個 tick；**下市喺 stream 冇通知，只喺下一個 snapshot 見到**；outage 令所有操作失敗並令 subscriber 出錯，可以準時結束或者提早清除；snapshot latency 期間 upstream 繼續變動；慢 subscriber 被丟棄而唔拖慢 upstream；catalog 按設定建立對應 kind 並標示 mock |
 | Configuration／hosting | `DataHubOptionsValidatorTests`（7）、`ContentRootResolverTests`（4） | 每個無效設定都被拒並指明設定名、一次列出所有問題；停用 checkpoint 時唔驗證其設定；`StaleAfterSeconds=0` 合法；**隨附嘅 `appsettings.json` 本身有效**；content root 判斷（§10.3） |
 
-**Frontend**（`frontend/src/**/*.test.{ts,tsx}`，`environment: 'node'`）：以下係 2026-11-06 歷史快照（10 個 test file、97 個測試），唔係目前總數；測試範圍包括 news、client、poller、React SSR 同 source-panel filters。Instrument API client requests 亦由 `api/client.test.ts` 覆蓋。
+**Frontend**（`frontend/src/**/*.test.{ts,tsx}`，預設 `environment: 'node'`，`App.test.tsx` 個別使用 jsdom）：以下係 2026-11-06 歷史快照（10 個 test file、97 個測試），唔係目前總數；測試範圍包括 news、client、poller、React SSR 同 source-panel filters。Instrument API client requests 亦由 `api/client.test.ts` 覆蓋。
 
 | File | 當時測試數 | 重點 |
 |---|---|---|
@@ -1600,7 +1615,7 @@ Compose project 名係 `datahub-poc`，只有兩個 service，**冇 Redis／Post
 
 **唔屬於自動化測試嘅部分**：
 
-- Table 有 React SSR markup 測試，**唔等於 DOM 互動測試**；冇 jsdom／testing-library。互動係今次用 Playwright 驅動 Chromium 執行（§11.3），repo 冇持續運行嘅 e2e suite。
+- Table SSR markup 測試唔等於 DOM 互動測試；另有 `App.test.tsx` 使用 React DOM `act`／jsdom、synthetic API mocks 同 fake timers，覆蓋 close／reopen、request abort／race、focus fallback、sorting／selection regression、resize／minimum／capture cleanup、polling／query／visibility 保留及 width-only reset。冇 testing-library 或持續運行嘅 browser E2E suite；jsdom 唔驗證實際 layout。
 - 冇量度 code coverage，所以文件內冇覆蓋率數字。
 - 冇 load、performance 或 soak 測試（§11.3）。
 - 冇連過任何真實來源；opt-in CSV showcase 只用 synthetic files。
@@ -1707,6 +1722,31 @@ Probe 曾因不合適嘅 PER PAGE selector 同 Resource Timing buffer 滿而 tim
 | Synthetic CSV E2E | 本機 isolated files／checkpoint、backend loopback HTTP、Python client、Chromium UI | Initial／next snapshot、add/remove／price revision／weight change、malformed file 保留 last-known state、valid recovery、checkpoint/restart restore＋resync；SourcePanel filter 同 Instrument Explorer 正常；browser console 無 errors/warnings |
 
 未執行 UNC／SMB、Docker CSV mount、Visual Studio F5；冇啟用 external sources。Showcase 暫存檔、checkpoint 及服務已清理。完整指令見 [doc/csv-showcase.md](csv-showcase.md)。
+
+**A4. 03c UI follow-up（2026-12-10）**
+
+macOS、Node v26.11.1／npm 11.20.0：`frontend` 執行 `npm install`（新增測試專用 jsdom）、
+`npm run lint`（無 warning）、`npm test`（**16 files／118 tests passed**）、
+`npm run build`（TypeScript／Vite 成功）。
+
+以 `npm run dev -- --host 127.0.0.1 --port 5178` 同內置 Chromium browser-local synthetic
+fetch fixtures 驗證拖曳／左右鍵、focus indicator、header／body 對齊、Close／focus
+return／同一行 reopen、loading abort／late response、visibility／reset／pause 保留及冇額外
+prices request。1440 × 1000 下關閉 Explorer 後 grid 高度約 607 → 735 px；640 × 900
+下 grid 可水平捲動、頁面冇橫向 overflow，拉闊 PRICE 冇壓縮其他資料欄。
+
+外部 Playwright MCP 缺少 Google Chrome，改用內置 browser；route-based fixture probe
+timeout 後改用 fetch stub。未注入 fixtures 前有預期 backend 502，唔當成 UI 修復目標。
+今次 browser fixtures 唔等於真實 backend E2E；backend／Python／Docker／Node 24／Firefox／
+Safari／screen reader 未重跑，亦冇啟用任何 external sources。
+
+03d（切換 instrument 保持 Explorer 開啟）：`npm run lint`、`npm test`（16 files／120 tests）、
+`npm run build` 均通過；新增 DOM tests 喺還原舊 `key` remount 時會失敗。另以 mock-only
+backend（`dotnet run`）＋ `npm run dev`，喺內置 Chromium 1400 × 900 用 in-page fetch wrapper
+延遲 MOCK00003 detail 1.5 秒：A → B 期間 Explorer 係同一 DOM element、只顯示 loading、
+冇舊資料，Prices grid 高度保持 345 px（ResizeObserver 冇記錄切換後變化），B 載入後喺同一
+panel 顯示；loading 期間 Close 後遲到 response 冇重開 panel，grid 回復 651 px。Playwright
+route-based delay 喺內置 browser 會令 request 超時，故改用 fetch wrapper。
 
 **B. 未執行或者未驗證**
 

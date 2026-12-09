@@ -13,6 +13,7 @@ const props = {
   items: [row], sourceDecimals: new Map(), flashes: new Map(),
   backendDown: false, selectedKey: null, onSelect: () => {}, emptyMessage: 'Empty',
   sort: defaultSort, onSort: () => {}, columns: defaultColumns,
+  columnWidths: {}, onColumnWidth: () => {},
 }
 
 describe('grid ordering and columns', () => {

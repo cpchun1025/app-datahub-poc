@@ -1,7 +1,7 @@
-import { useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { PriceDto } from '../api/types'
 import type { PriceSortField } from '../api/client'
-import type { GridSort, TechnicalColumns } from '../lib/grid'
+import { priceColumns, type ColumnWidths, type GridSort, type PriceColumnId, type TechnicalColumns } from '../lib/grid'
 import { rowKey, type Flash } from '../lib/flash'
 import { formatPrice, formatUtcTimeMs } from '../lib/format'
 import { BACKEND_UNREACHABLE_INFO, statusInfo } from '../lib/status'
@@ -16,12 +16,14 @@ interface PricesTableProps {
   flashes: ReadonlyMap<string, Flash>
   backendDown: boolean
   selectedKey: string | null
-  onSelect: (key: string | null) => void
+  onSelect: (key: string | null, trigger?: HTMLTableRowElement) => void
   /** items 為空時顯示嘅說明（loading／empty／error）。 */
   emptyMessage: ReactNode
   sort: GridSort
   onSort: (field: PriceSortField) => void
   columns: TechnicalColumns
+  columnWidths: ColumnWidths
+  onColumnWidth: (id: PriceColumnId, width: number) => void
 }
 
 export function PricesTable({
@@ -35,20 +37,32 @@ export function PricesTable({
   sort,
   onSort,
   columns,
+  columnWidths,
+  onColumnWidth,
 }: PricesTableProps) {
   const bodyRef = useRef<HTMLTableSectionElement>(null)
+  const drag = useRef<{ element: HTMLButtonElement; pointerId: number; x: number; width: number } | null>(null)
+  const [resizing, setResizing] = useState<PriceColumnId | null>(null)
+  const releaseCapture = () => {
+    const active = drag.current
+    drag.current = null
+    if (active?.element.hasPointerCapture(active.pointerId)) {
+      active.element.releasePointerCapture(active.pointerId)
+    }
+  }
+  useEffect(() => () => releaseCapture(), [])
+
+  const endResize = () => {
+    releaseCapture()
+    setResizing(null)
+  }
+  const visibleColumns = priceColumns.filter(column => !('visibility' in column) || columns[column.visibility])
+  const widthStyle = (column: typeof priceColumns[number]) =>
+    columnWidths[column.id] === undefined ? `${column.ch}ch + 16px` : `${columnWidths[column.id]}px`
   const keys = items.map((row) => rowKey(row.sourceId, row.instrumentId))
   // roving tabindex：整個 table 只有一個 tab stop（已選取嘅 row，否則第一行）。
   const tabStopKey = selectedKey !== null && keys.includes(selectedKey) ? selectedKey : (keys[0] ?? null)
-  const columnCount = 7 + Number(columns.sourceTime) + Number(columns.receivedTime) + Number(columns.revision)
-  const sortHeader = (field: PriceSortField, label: string, className?: string) => (
-    <th scope="col" className={className}
-      aria-sort={sort.field === field ? sort.direction === 'asc' ? 'ascending' : 'descending' : 'none'}>
-      <button type="button" className="sort-header" onClick={() => onSort(field)}>
-        {label} <span aria-hidden="true">{sort.field === field ? sort.direction === 'asc' ? '▲' : '▼' : '↕'}</span>
-      </button>
-    </th>
-  )
+  const columnCount = visibleColumns.length + 1
 
   const moveTo = (index: number) => {
     const key = keys[index]
@@ -56,8 +70,9 @@ export function PricesTable({
       return
     }
 
-    bodyRef.current?.querySelector<HTMLTableRowElement>(`tr[data-index="${index}"]`)?.focus()
-    onSelect(key)
+    const row = bodyRef.current?.querySelector<HTMLTableRowElement>(`tr[data-index="${index}"]`)
+    row?.focus()
+    onSelect(key, row ?? undefined)
   }
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTableRowElement>, index: number) => {
@@ -85,7 +100,7 @@ export function PricesTable({
       case ' ': {
         const key = keys[index]
         if (key !== undefined) {
-          onSelect(key)
+          onSelect(key, event.currentTarget)
         }
         break
       }
@@ -100,33 +115,62 @@ export function PricesTable({
   }
 
   return (
-    <table className="grid grid-prices">
+    <table className="grid grid-prices"
+      style={{ width: `max(100%, 1000px, calc(${visibleColumns.map(widthStyle).join(' + ')}))` }}>
       <colgroup>
-        <col className="col-source" />
-        <col className="col-instrument" />
-        <col className="col-price" />
-        <col className="col-chg" />
-        <col className="col-ccy" />
-        {columns.sourceTime ? <col className="col-time" /> : null}
-        {columns.receivedTime ? <col className="col-time" /> : null}
-        {columns.revision ? <col className="col-rev" /> : null}
-        <col className="col-status" />
+        {visibleColumns.map(column => <col key={column.id} data-column-id={column.id}
+          style={{ width: `calc(${widthStyle(column)})` }} />)}
         <col />
       </colgroup>
       <thead>
         <tr>
-          {sortHeader('sourceId', 'SOURCE')}
-          {sortHeader('instrumentId', 'INSTRUMENT')}
-          {sortHeader('price', 'PRICE', 'num')}
-          <th scope="col" className="chg">
-            <span className="sr-only">Change since the previous screen</span>
-            <span aria-hidden="true">CHG</span>
-          </th>
-          {sortHeader('currency', 'CCY')}
-          {columns.sourceTime ? sortHeader('sourceUpdatedAtUtc', 'SOURCE TIME') : null}
-          {columns.receivedTime ? sortHeader('receivedAtUtc', 'RECEIVED') : null}
-          {columns.revision ? <th scope="col" className="num">REV</th> : null}
-          <th scope="col">STATUS</th>
+          {visibleColumns.map(column => {
+            const field = 'sort' in column ? column.sort : null
+            return (
+              <th key={column.id} scope="col" data-column-id={column.id}
+                className={'className' in column ? column.className : undefined}
+                aria-sort={field ? sort.field === field ? sort.direction === 'asc' ? 'ascending' : 'descending' : 'none' : undefined}>
+                {field ? <button type="button" className="sort-header" onClick={() => onSort(field)}>
+                  {column.label} <span aria-hidden="true">{sort.field === field ? sort.direction === 'asc' ? '▲' : '▼' : '↕'}</span>
+                </button> : column.id === 'change' ? <>
+                  <span className="sr-only">Change since the previous screen</span>
+                  <span aria-hidden="true">CHG</span>
+                </> : column.label}
+                <button type="button"
+                  className={`column-resize${resizing === column.id ? ' is-resizing' : ''}`}
+                  aria-label={`Resize ${column.label} column`}
+                  title="Drag or use Left/Right arrow keys to resize"
+                  onClick={event => event.stopPropagation()}
+                  onPointerDown={event => {
+                    if (event.button !== 0 || !event.isPrimary) return
+                    event.preventDefault()
+                    event.stopPropagation()
+                    releaseCapture()
+                    const element = event.currentTarget
+                    drag.current = { element, pointerId: event.pointerId, x: event.clientX,
+                      width: element.closest('th')!.getBoundingClientRect().width }
+                    element.setPointerCapture(event.pointerId)
+                    setResizing(column.id)
+                  }}
+                  onPointerMove={event => {
+                    const active = drag.current
+                    if (active?.element !== event.currentTarget || active.pointerId !== event.pointerId) return
+                    onColumnWidth(column.id, Math.max(column.min, Math.round(active.width + event.clientX - active.x)))
+                  }}
+                  onPointerUp={endResize}
+                  onPointerCancel={endResize}
+                  onLostPointerCapture={endResize}
+                  onKeyDown={event => {
+                    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+                    event.preventDefault()
+                    event.stopPropagation()
+                    const width = columnWidths[column.id] ?? event.currentTarget.closest('th')!.getBoundingClientRect().width
+                    onColumnWidth(column.id, Math.max(column.min, Math.round(width + (event.key === 'ArrowRight' ? 10 : -10))))
+                  }}
+                />
+              </th>
+            )
+          })}
           <th scope="col" aria-hidden="true" />
         </tr>
       </thead>
@@ -152,7 +196,7 @@ export function PricesTable({
                 tabIndex={key === tabStopKey ? 0 : -1}
                 aria-selected={selected}
                 className={selected ? 'is-selected' : undefined}
-                onClick={() => onSelect(key)}
+                onClick={event => onSelect(key, event.currentTarget)}
                 onKeyDown={(event) => handleKeyDown(event, index)}
               >
                 <td>

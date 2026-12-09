@@ -15,30 +15,37 @@ interface ExplorerState {
 }
 
 interface InstrumentExplorerProps {
-  row: PriceDto | null
+  row: PriceDto
   decimals: number | undefined
+  onClose: () => void
 }
 
-export function InstrumentExplorer({ row, decimals }: InstrumentExplorerProps) {
-  const instrumentId = row?.instrumentId ?? null
-  const [instrumentPageState, setInstrumentPageState] = useState({ instrumentId: null as string | null, page: 1 })
-  const [membershipPageState, setMembershipPageState] = useState({ instrumentId: null as string | null, page: 1 })
-  const instrumentPage = instrumentPageState.instrumentId === instrumentId ? instrumentPageState.page : 1
-  const membershipPage = membershipPageState.instrumentId === instrumentId ? membershipPageState.page : 1
-  const requestKey = instrumentId ? `${instrumentId}:${instrumentPage}:${membershipPage}` : null
+export function InstrumentExplorer({ row, decimals, onClose }: InstrumentExplorerProps) {
+  const instrumentId = row.instrumentId
+  // Panel 喺切換 instrument 時保持掛載；每次切換開新 generation，令舊 instrument 嘅 response／頁數唔會被重用。
+  const [selection, setSelection] = useState({ instrumentId, generation: 0 })
+  if (selection.instrumentId !== instrumentId) {
+    setSelection({ instrumentId, generation: selection.generation + 1 })
+  }
+  const generation = selection.instrumentId === instrumentId ? selection.generation : selection.generation + 1
+  const [instrumentPageState, setInstrumentPageState] = useState({ generation: -1, page: 1 })
+  const [membershipPageState, setMembershipPageState] = useState({ generation: -1, page: 1 })
+  const instrumentPage = instrumentPageState.generation === generation ? instrumentPageState.page : 1
+  const membershipPage = membershipPageState.generation === generation ? membershipPageState.page : 1
+  const requestKey = `${generation}:${instrumentId}:${instrumentPage}:${membershipPage}`
   const [state, setState] = useState<ExplorerState>({
     key: null, instrument: null, memberships: null, error: null,
   })
 
   useEffect(() => {
-    if (!instrumentId || requestKey === null) return
-
     const controller = new AbortController()
     void Promise.all([
       api.instrument(instrumentId, instrumentPage, PAGE_SIZE, controller.signal),
       api.memberships(instrumentId, membershipPage, PAGE_SIZE, controller.signal),
     ]).then(([instrument, memberships]) => {
-      setState({ key: requestKey, instrument, memberships, error: null })
+      if (!controller.signal.aborted) {
+        setState({ key: requestKey, instrument, memberships, error: null })
+      }
     }).catch((error: unknown) => {
       if (!controller.signal.aborted) {
         setState({ key: requestKey, instrument: null, memberships: null, error: describeApiError(error) })
@@ -49,21 +56,19 @@ export function InstrumentExplorer({ row, decimals }: InstrumentExplorerProps) {
   }, [instrumentId, instrumentPage, membershipPage, requestKey])
 
   const currentState = state.key === requestKey ? state : null
-  const loading = requestKey !== null && currentState === null
-  const setInstrumentPage = (page: number) => {
-    if (instrumentId) setInstrumentPageState({ instrumentId, page })
-  }
-  const setMembershipPage = (page: number) => {
-    if (instrumentId) setMembershipPageState({ instrumentId, page })
-  }
+  const loading = currentState === null
+  const setInstrumentPage = (page: number) => setInstrumentPageState({ generation, page })
+  const setMembershipPage = (page: number) => setMembershipPageState({ generation, page })
 
   return (
     <section className="instrument-explorer" aria-labelledby="instrument-explorer-title" aria-busy={loading}>
-      <h3 id="instrument-explorer-title" className="panel-title">
-        INSTRUMENT EXPLORER
-        {instrumentId ? <span className="crumb"> · {instrumentId}</span> : null}
-      </h3>
-      {!instrumentId ? <p className="empty">Select a price row to inspect source observations and memberships.</p> : null}
+      <div className="panel-title instrument-explorer-heading">
+        <h3 id="instrument-explorer-title">
+          INSTRUMENT EXPLORER
+          <span className="crumb"> · {instrumentId}</span>
+        </h3>
+        <button type="button" className="btn btn-small" aria-label="Close instrument explorer" onClick={onClose}>Close</button>
+      </div>
       {loading ? <output className="dim">Loading instrument detail…</output> : null}
       {currentState?.error ? <p role="alert" className="err">Instrument detail unavailable: {currentState.error}</p> : null}
       {currentState?.instrument ? <div className="instrument-explorer-grid">

@@ -225,8 +225,8 @@ npm test           # vitest：poller、狀態 reducer、API client、table SSR �
 | Banners | `BACKEND UNREACHABLE`、`API ERROR`、`n OF m SOURCES NOT LIVE` |
 | Toolbar | 來源 filter、instrument 搜尋（contains，300 ms debounce）、`Refresh snapshot`、`Save checkpoint` |
 | Sources | 每個來源嘅 status、筆數、最後 snapshot／update、下次 snapshot、備註、`Outage 20s`（只限 mock） |
-| Grid controls | Currency／source status／price range filters、`Reset filters/sort`、技術欄位顯示／隱藏、`Pause updates`／`Resume`、current-page／all-matching CSV export |
-| Prices | 分頁表格（預設每頁 100，可揀 25/50/100/200）；六個 column header 可切 ascending／descending，附 indicator 同 `aria-sort`；價格變動閃一下並顯示 ▲／▼；↑↓／PageUp／PageDown／Home／End 移動，Enter／Space 選取，Esc 取消 |
+| Grid controls | Currency／source status／price range filters、`Reset filters/sort`、技術欄位顯示／隱藏、`Columns` → `RESET COLUMN WIDTHS`、`Pause updates`／`Resume`、current-page／all-matching CSV export |
+| Prices | 分頁表格（預設每頁 100，可揀 25/50/100/200）；六個 column header 可切 ascending／descending，附 indicator 同 `aria-sort`；九個資料欄均可拖曳右邊 handle 或以左右方向鍵調整欄寬；價格變動閃一下並顯示 ▲／▼；↑↓／PageUp／PageDown／Home／End 移動，Enter／Space 選取，Esc 取消；Instrument Explorer 標題列有 Close |
 | Status bar | 價格表最後更新、`DISPLAY PAUSED` 或 polling 間隔、總筆數、**CHECKPOINT**（`OK`／`NONE YET`／`SAVING…`／`ERROR`）、錯誤數 |
 
 風格：只借鑑 Bloomberg Terminal 嘅資訊密度、深色配色同操作感；冇用 Bloomberg 商標、字型或任何專有素材。
@@ -236,6 +236,8 @@ npm test           # vitest：poller、狀態 reducer、API client、table SSR �
 
 - Filter → sort → paginate 全部喺 backend，唔係只排序 browser 收到嗰頁。Filter／sort／page-size 改變（包括切返原本條件）都返第 1 頁；搜尋保留 300 ms debounce。Reset 清除 filters／sort 同頁碼，唔改 page-size、column visibility 或 pause 狀態。
 - `Columns` 可隱藏 SOURCE TIME、RECEIVED、REV，唔改 API 或 CSV 欄位。冇可靠 market metadata，所以冇 market filter。
+- 欄寬保留原本 `ch` 預設值；每個資料欄嘅 resize handle 同 sort button 分開，拖曳或 focus 後按 `←`／`→`（每次 10 px）只改本地欄寬，唔觸發 sort、selection 或 API request。各欄有最小寬度，超出空間時喺 grid 內水平捲動，唔壓縮其他資料欄。以 stable column ID 保存於頁面 state，polling、query 改變或隱藏再顯示均保留；`RESET COLUMN WIDTHS` 只還原欄寬，reload 後不保留。
+- 未選取時唔顯示 Instrument Explorer；Close 清除 selection／highlight、釋放 grid 空間並取消 detail requests，舊 response 唔會重開或覆寫新選取。Focus 返回原本選取行；該行已不可用時返回 grid 嘅可操作行或容器。Close 喺 loading／error／empty／cached 狀態均可用，唔改 filters、sort、page、visibility 或 pause；再選同一行亦可重新開啟。Explorer 已開啟時換 instrument 會保留同一個固定高度 panel，只喺內容區顯示 loading，唔顯示舊 instrument 資料，Prices grid 唔會跳動。
 - Pause 只停止價格表自動查詢；backend ingestion、health／sources monitoring 繼續，斷線照樣顯示 `BACKEND UNREACHABLE`。暫停時 filter／sort／page／page-size 改變仍查一次，唔會恢復定時刷新；Resume 即刻查詢，再按間隔刷新。
 - CSV 係 **request-time data**，唔保證等於之前顯示或 paused 嘅畫面。上限、格式同 Excel 使用注意見 §12。
 
@@ -548,6 +550,15 @@ CSV showcase 只供本機演示：不讀 external source，不會由 UI polling 
 
 2026-11-16 API-first review follow-up 實際驗證及限制見
 [doc/api-first-review.md](doc/api-first-review.md) 的 Follow-up 區段。
+
+### 03c UI follow-up（2026-12-10）
+
+- macOS、Node v26.11.1／npm 11.20.0；喺 `frontend` 執行 `npm install`（加入測試專用 jsdom）、`npm run lint`、`npm test`、`npm run build`。Lint 無 warning；Vitest **16 files／118 tests passed**；TypeScript／Vite build 成功。`App.test.tsx` 使用 React DOM + jsdom 測試 close／reopen、abort／late response、focus fallback、既有 row keyboard／sort、resize／minimum／capture cleanup、polling／query／visibility 保留及獨立 reset。
+- 內置 Chromium browser 對住 `npm run dev -- --host 127.0.0.1 --port 5178`，以 browser-local synthetic fetch fixtures 驗證真實滑鼠拖曳、左右鍵、可見 focus、header／body 對齊、Close 後 focus 返回及同一行 reopen。1440 × 1000 下 grid 高度由約 607 px 恢復至 735 px；640 × 900 下 grid 內可水平捲動，頁面冇橫向 overflow，拉闊 PRICE 冇壓縮其他資料欄；hide/show 保留欄寬，reset 保留 visibility／pause，冇額外 prices request。亦驗證 loading 時 close 取消請求、忽略遲到回應。
+- 外部 Playwright MCP 因缺少 Google Chrome 啟動失敗；改用內置 browser。首次載入未注入 fixtures 前有預期 backend 502；route-based fixture probe timeout 後改用 browser-local fetch stub，唔將失敗 probe 當成通過。
+- **未驗證**：本次冇啟動 backend，browser fixture 唔等於 backend E2E；冇重跑 backend／Python／Docker／Node 24／Firefox／Safari／screen reader。冇啟用 CNFIN／Yahoo，冇改 API／checkpoint／Docker 設定。
+
+重做 UI 檢查：啟動原有 mock backend 同 `npm run dev`，選一行 → Tab 至 Close → Enter，確認 panel／highlight 消失、grid 收返空間、focus 返回原行；再按 Enter 重新開啟。拖曳 PRICE 同 STATUS 右邊 handle，Tab 至 handle 按左右鍵；喺 640 px 視窗確認 grid 內水平捲動；隱藏再顯示 SOURCE TIME，最後用 `Columns` → `RESET COLUMN WIDTHS`，確認只有欄寬重設。慢 request／遲到回應由上述離線互動測試覆蓋。
 
 ### Prompt 03c：CSV showcase（2026-11-19）
 

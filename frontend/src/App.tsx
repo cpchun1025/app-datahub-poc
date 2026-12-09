@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { priceQueryKey, type PriceQuery } from './api/client'
 import { Banners } from './components/Banners'
 import { Header } from './components/Header'
@@ -17,7 +17,7 @@ import { useDebouncedValue } from './hooks/useDebouncedValue'
 import { firstApiError } from './lib/dataHubState'
 import { emptyPricesMessage } from './lib/emptyState'
 import { rowKey } from './lib/flash'
-import { defaultColumns, defaultFilters, defaultSort, toggleSort } from './lib/grid'
+import { defaultColumns, defaultFilters, defaultSort, toggleSort, type ColumnWidths } from './lib/grid'
 
 export default function App() {
   const [product, setProduct] = useState<'equities' | 'news'>('equities')
@@ -27,6 +27,7 @@ export default function App() {
   const [filters, setFilters] = useState(defaultFilters)
   const [sort, setSort] = useState(defaultSort)
   const [columns, setColumns] = useState(defaultColumns)
+  const [columnWidths, setColumnWidths] = useState<ColumnWidths>({})
   const [paused, setPaused] = useState(false)
   const instrument = useDebouncedValue(instrumentInput.trim(), config.searchDebounceMs)
   const currency = useDebouncedValue(filters.currency.trim(), config.searchDebounceMs)
@@ -59,7 +60,23 @@ export default function App() {
   if (selection.queryKey !== queryKey) {
     setSelection({ queryKey, key: null })
   }
-  const select = useCallback((key: string | null) => setSelection({ queryKey, key }), [queryKey])
+  const gridRef = useRef<HTMLElement>(null)
+  const selectionTrigger = useRef<HTMLTableRowElement | null>(null)
+  const select = useCallback((key: string | null, trigger?: HTMLTableRowElement) => {
+    selectionTrigger.current = trigger ?? null
+    setSelection({ queryKey, key })
+  }, [queryKey])
+  const closeExplorer = () => {
+    setSelection({ queryKey, key: null })
+    const trigger = selectionTrigger.current
+    const grid = gridRef.current
+    if (trigger?.isConnected && grid?.contains(trigger)) {
+      trigger.focus()
+    } else {
+      (grid?.querySelector<HTMLTableRowElement>('tbody tr[tabindex="0"]') ?? grid)?.focus()
+    }
+    selectionTrigger.current = null
+  }
 
   const { state, refreshNow } = useDataHub(query, config.pollIntervalMs, paused)
   const actions = useAdminActions(refreshNow)
@@ -168,8 +185,12 @@ export default function App() {
         </h2>
         <GridControls query={query} filters={filters} onFilters={setFilters} onReset={resetGrid}
           paused={paused} onPaused={setPaused} columns={columns} onColumns={setColumns}
+          onResetColumnWidths={() => setColumnWidths({})}
           exportDisabled={backendDown || health === null} />
-        <div
+        <section
+          ref={gridRef}
+          tabIndex={-1}
+          aria-label="Prices grid"
           className={`prices-scroll${viewIsStale || backendDown ? ' is-dim' : ''}`}
           aria-busy={viewIsStale || backendDown}
         >
@@ -184,9 +205,12 @@ export default function App() {
             sort={sort}
             onSort={(field) => setSort(current => toggleSort(current, field))}
             columns={columns}
+            columnWidths={columnWidths}
+            onColumnWidth={(id, width) => setColumnWidths(current => ({ ...current, [id]: width }))}
           />
-        </div>
-        <InstrumentExplorer row={selectedRow} decimals={selectedRow ? sourceDecimals.get(selectedRow.sourceId) : undefined} />
+        </section>
+        {selectedRow ? <InstrumentExplorer row={selectedRow}
+          decimals={sourceDecimals.get(selectedRow.sourceId)} onClose={closeExplorer} /> : null}
         <Pagination
           page={page}
           pageSize={pageSize}

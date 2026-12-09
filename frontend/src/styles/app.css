@@ -5,7 +5,7 @@
 }
 
 @media (max-width: 800px) {
-  .instrument-explorer { max-height: 42vh; }
+  .instrument-explorer { flex-basis: 42vh; height: 42vh; }
   .instrument-explorer-grid { grid-template-columns: minmax(0, 1fr); }
   .source-filter-count { margin-left: 0; }
 }
@@ -561,14 +561,17 @@ select {
   line-height: 14px;
 }
 
+/* 開啟時固定高度：切換 instrument／loading 期間 Prices grid 唔會一縮一展。 */
 .instrument-explorer {
-  flex: 0 0 auto;
-  max-height: 34vh;
+  flex: 0 0 34vh;
+  height: 34vh;
   overflow: auto;
   border-top: 1px solid var(--border);
   background: var(--bg-panel);
 }
-.instrument-explorer > h3 { position: sticky; top: 0; z-index: 1; }
+.instrument-explorer-heading { position: sticky; top: 0; z-index: 1; align-items: center; }
+.instrument-explorer-heading h3 { margin: 0; font: inherit; }
+.instrument-explorer-heading .btn { flex: none; margin-left: auto; }
 .instrument-explorer h4 {
   margin: 6px 10px 2px;
   color: var(--amber);
@@ -618,38 +621,24 @@ select {
   min-width: 1000px;
 }
 
-/* 固定欄寬（以 ch 計，monospace 下穩定）：數值變化唔會令欄位跳動；最尾一欄吸收剩餘闊度。 */
-.grid-prices .col-source {
-  width: calc(15ch + 16px);
+.grid-prices thead th:not(:last-child) { padding-right: 14px; }
+.column-resize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 9px;
+  padding: 0;
+  border: 0;
+  border-right: 1px solid var(--border-strong);
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
 }
-
-.grid-prices .col-instrument {
-  width: calc(12ch + 16px);
-}
-
-.grid-prices .col-price {
-  width: calc(14ch + 16px);
-}
-
-.grid-prices .col-chg {
-  width: calc(4ch + 16px);
-}
-
-.grid-prices .col-ccy {
-  width: calc(4ch + 16px);
-}
-
-.grid-prices .col-time {
-  width: calc(12ch + 16px);
-}
-
-.grid-prices .col-rev {
-  width: calc(10ch + 16px);
-}
-
-.grid-prices .col-status {
-  width: calc(14ch + 16px);
-}
+.column-resize:hover,
+.column-resize.is-resizing { background: var(--cyan); }
+.column-resize:focus-visible { outline-offset: -2px; background: var(--cyan); }
 
 .grid-prices th,
 .grid-prices td {
