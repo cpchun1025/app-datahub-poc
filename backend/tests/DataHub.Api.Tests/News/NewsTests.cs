@@ -71,6 +71,19 @@ public class NewsTests
     }
 
     [Fact]
+    public async Task StoppingServiceCompletesWithoutCancellationException()
+    {
+        var time = new FakeTimeProvider(Now);
+        var service = new MockNewsService(Store(time), time, NullLogger<MockNewsService>.Instance);
+        await service.StartAsync(CancellationToken.None);
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (service.Status().State != "Connected" && DateTime.UtcNow < deadline) await Task.Delay(10);
+        Assert.Equal("Connected", service.Status().State);
+        await service.StopAsync(CancellationToken.None);
+        Assert.Equal(TaskStatus.RanToCompletion, service.ExecuteTask!.Status);
+    }
+
+    [Fact]
     public void RepeatedFetchDoesNotReinsertExpiredIdentityIncludingAfterRestore()
     {
         var time = new FakeTimeProvider(Now);

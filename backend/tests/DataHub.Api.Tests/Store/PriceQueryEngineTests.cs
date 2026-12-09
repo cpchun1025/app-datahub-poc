@@ -115,6 +115,23 @@ public class PriceQueryEngineTests
         Assert.All(response.Sources, source => Assert.Equal(SourceStatus.Live, source.Status));
     }
 
+    [Fact]
+    public void AbortedPriceRequestReturnsClientClosedInsteadOfThrowing()
+    {
+        var time = new CountingTime();
+        var store = new LatestStateStore(["alpha", "beta"]);
+        foreach (var source in Sources) store.Restore(source);
+        var catalog = new FakeCatalog(new FakeStreamingAdapter("alpha"), new FakeStreamingAdapter("beta"));
+        var options = Options.Create(new DataHubOptions());
+        var registry = new SourceRegistry(catalog, store, options, time, NullLoggerFactory.Instance);
+        var reader = new PriceReadService(store, new SourceViewService(registry, store, time), time);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        var result = DataHubEndpoints.GetPrices(new PriceQueryParameters(), reader, options, cancellation.Token);
+        var problem = Assert.IsType<Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult>(result.Result);
+        Assert.Equal(499, problem.StatusCode);
+    }
+
     private sealed class CountingTime : TimeProvider
     {
         public int Calls { get; set; }

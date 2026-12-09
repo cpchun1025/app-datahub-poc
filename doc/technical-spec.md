@@ -1017,7 +1017,7 @@ Scope 名稱忽略大小寫，其他值回 400。每個請求只捕獲一次 per
 
 - `Api:ExportMaxRows=10000`，啟動驗證範圍 **1–100000**；Compose `EXPORT_MAX_ROWS` 對應呢個設定。
 - 計準備**輸出**嘅 rows，page mode 唔係按整個 matching count 拒絕；all mode 就係全體 matching count。超限先回 422 `Export row limit exceeded`（`problem+json`，detail 提示縮窄 filter／page），**唔截斷，唔先送 CSV body**。
-- Query 掃描、排序比較、結果迭代同 async CSV 寫入都有 request cancellation。唔長時間持有 ingestion lock；輸出集合有 row cap，但掃描／current-page 排序嘅工作量仍取決於整體 matching dataset。冇新增 rate limiter／總 response byte cap，未做壓力測試。
+- Query 掃描、排序前後、結果迭代同 async CSV 寫入都有 request cancellation（comparer 入面唔檢查：喺 BCL sort 入面 throw 會令 debugger 斷喺 user-unhandled，提早 return 又會令排序結果唔一致）。Client 中途 abort（例如前端取消舊 polling）時，`GET /api/prices`／export 回 499 problem，CSV stream 靜靜結束，唔當 unhandled exception。唔長時間持有 ingestion lock；輸出集合有 row cap，但掃描／current-page 排序嘅工作量仍取決於整體 matching dataset。冇新增 rate limiter／總 response byte cap，未做壓力測試。
 
 **格式／Excel 取捨**（`PricesCsv`）：
 
@@ -1589,7 +1589,7 @@ Compose project 名係 `datahub-poc`，只有兩個 service，**冇 Redis／Post
 | 範圍 | Test class（當時 method 數） | 重點 |
 |---|---|---|
 | Store | `LatestStateStoreTests`（20） | 「最新值贏」（100 → 101 → 100 最後係 100）；舊或重複 revision 忽略、同一 batch 內亂序；**相同 `InstrumentId` 喺唔同來源唔互相覆蓋**、跨來源 revision 唔比較；snapshot merge／replace 嘅成員增減、snapshot 唔蓋走較新 update、遲到嘅舊 update 唔可以令已移除成員復活；分頁排序穩定；`Capture` 係穩定切面；多個 task 同時寫入同讀取 |
-| Grid query | `PriceQueryEngineTests`（7） | 跨頁 numeric asc／desc、全部 sort fields、固定 tie-breaker、null-last、filters／count；export cap、immutable capture、cancellation；同一 request 只取一次狀態評估時間 |
+| Grid query | `PriceQueryEngineTests`（8） | 跨頁 numeric asc／desc、全部 sort fields、固定 tie-breaker、null-last、filters／count；export cap、immutable capture、cancellation、client abort 回 499；同一 request 只取一次狀態評估時間 |
 | Grid API／CSV | `PriceGridApiTests`（4）、`PricesCsvTests`（3） | Table／page／all CSV 共用 query，all 忽略 pagination；invalid query／未知來源／status／currency／range；BOM、Content-Disposition／no-store；超限 422；quoting／comma／newlines／Unicode／公式／不可見前綴／前導零；fr-FR 下 invariant formatting、正常負數唔當公式；取消 |
 | Source runner | `SourceRunnerStreamingTests`（12）、`SourceRunnerPollingTests`（5）、`SourceStatusEvaluatorTests`（2） | 首次 snapshot 前係 `Initializing`；先訂閱後 snapshot、snapshot 前到嘅 update 暫存再疊上去；heartbeat 同 `Stale`；斷線重連後 **resync 完成前唔係 `Live`**；feed 一開始已經斷；stream／snapshot backoff 指數增長並封頂；snapshot 失敗保留舊數據並記錄錯誤；手動 refresh 撞正運行中嘅 snapshot 唔會再打去來源；定時 snapshot；shutdown 取消；polling 只攞 delta、失敗後補返漏咗嘅 delta、睇唔到刪除、`Stale` 門檻；status 推導表嘅每個轉換，以及 `Stale` 喺讀取時計算 |
 | Recovery | `SourceRunnerRecoveryTests`（3）、`RecoveryHostedServiceTests`（8） | 恢復數據以 `Recovering` 提供，**今次 snapshot 完成前永遠唔係 `Live`**；來源失敗時恢復數據顯示 `Disconnected` 但照常提供；只有 checkpoint 入面嘅來源係 `Recovering`，其餘 `Initializing`；已經唔存在嘅來源被忽略並警告；無法讀取嘅 checkpoint 唔阻止啟動；停用 checkpoint 時唔讀 store；一個來源失敗唔影響另一個 |
@@ -1746,7 +1746,12 @@ backend（`dotnet run`）＋ `npm run dev`，喺內置 Chromium 1400 × 900 用 
 延遲 MOCK00003 detail 1.5 秒：A → B 期間 Explorer 係同一 DOM element、只顯示 loading、
 冇舊資料，Prices grid 高度保持 345 px（ResizeObserver 冇記錄切換後變化），B 載入後喺同一
 panel 顯示；loading 期間 Close 後遲到 response 冇重開 panel，grid 回復 651 px。Playwright
-route-based delay 喺內置 browser 會令 request 超時，故改用 fetch wrapper。
+route-based delay 喺內置 browser 會令 request 超時，故改用 fetch wrapper。第二輪以 promise gate
+（唔靠 sleep）控制 MOCK00003／MOCK00004 detail 完成時間：A 已載入、B loading、B 已載入三個
+狀態 Explorer 都係 top 543／height 306、grid 都係 top 198／height 345、pager top 849；
+loading 期間 Close 後 grid 即時回復 651 px，放行遲到 response 後仍然關閉。拖曳 PRICE
+（117 → 193 px，header／body 對齊）同 STATUS（117 → 173 px）後，prices polls 仍然係
+`sourceId:asc`，冇 instrument request、冇選取行。
 
 **B. 未執行或者未驗證**
 

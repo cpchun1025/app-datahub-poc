@@ -243,6 +243,10 @@ describe('Instrument Explorer close', () => {
     await act(() => pending[2]!.resolve({ ...memberships('MOCK00003'), lastError: 'LATE-C' }))
     expect(container.querySelector('.instrument-explorer')).toBeNull()
     expect(container.querySelector('.is-selected')).toBeNull()
+    await click(priceRow(2))
+    expect(find('#instrument-explorer-title').textContent).toContain('MOCK00003')
+    expect(container.textContent).not.toContain('LATE-C')
+    expect(close().disabled).toBe(false)
   })
 
   it('returns focus to the grid when the original trigger is unavailable', async () => {

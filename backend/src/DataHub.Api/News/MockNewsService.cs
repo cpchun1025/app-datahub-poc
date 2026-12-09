@@ -66,7 +66,14 @@ public sealed class MockNewsService(NewsStore store, TimeProvider time, ILogger<
                 lock (_gate) _error = ex.Message;
                 logger.LogWarning(ex, "Mock news fetch failed; cached news retained.");
             }
-            await Task.Delay(TimeSpan.FromSeconds(5), time, stoppingToken);
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), time, stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
         }
     }
 }

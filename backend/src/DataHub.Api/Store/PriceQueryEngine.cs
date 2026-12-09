@@ -13,15 +13,16 @@ public static class PriceQueryEngine
     {
         IEnumerable<PriceRecord> Matching()
         {
+            // Never throw from this iterator: LINQ enumerates it from framework code. Execute checks the token.
             foreach (var source in sources)
             {
-                cancellationToken.ThrowIfCancellationRequested();
+                if (cancellationToken.IsCancellationRequested) yield break;
                 if (query.SourceId is not null && !string.Equals(source.SourceId, query.SourceId, StringComparison.OrdinalIgnoreCase))
                     continue;
 
                 foreach (var row in source.Records.Values)
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
+                    if (cancellationToken.IsCancellationRequested) yield break;
                     if (!string.IsNullOrEmpty(query.InstrumentContains)
                         && !row.InstrumentId.Contains(query.InstrumentContains, StringComparison.OrdinalIgnoreCase))
                         continue;
@@ -35,7 +36,9 @@ public static class PriceQueryEngine
         }
 
         // Both passes read the same immutable per-source references, never the live store again.
-        var total = Matching().LongCount();
+        long total = 0;
+        foreach (var _ in Matching()) total++;
+        cancellationToken.ThrowIfCancellationRequested();
         var pageSize = Math.Max(1, query.PageSize);
         var skip = allMatching ? 0L : (long)(Math.Max(1, query.Page) - 1) * pageSize;
         var take = allMatching ? total : Math.Min(pageSize, Math.Max(0, total - skip));
@@ -44,9 +47,10 @@ public static class PriceQueryEngine
         if (take == 0)
             return new PriceQueryResult([], total);
 
+        // No cancellation check inside the comparer: throwing there breaks the debugger inside the BCL sort,
+        // and returning early makes the comparison inconsistent. The token is checked before and after sorting.
         var comparer = Comparer<PriceRecord>.Create((left, right) =>
         {
-            cancellationToken.ThrowIfCancellationRequested();
             var comparison = query.SortBy switch
             {
                 PriceSortField.SourceId => CompareText(left.SourceId, right.SourceId, query.Descending),
@@ -64,21 +68,14 @@ public static class PriceQueryEngine
 
         var items = new List<PriceRecord>();
         long index = 0;
-        try
+        foreach (var row in Matching().Order(comparer))
         {
-            foreach (var row in Matching().Order(comparer))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (index++ < skip) continue;
-                items.Add(row);
-                if (items.Count == take) break;
-            }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (index++ < skip) continue;
+            items.Add(row);
+            if (items.Count == take) break;
         }
-        catch (InvalidOperationException ex) when (ex.InnerException is OperationCanceledException)
-        {
-            // LINQ's sort wraps comparer exceptions; preserve request cancellation.
-            throw new OperationCanceledException(cancellationToken);
-        }
+        cancellationToken.ThrowIfCancellationRequested();
 
         return new PriceQueryResult(items.ToArray(), total);
     }

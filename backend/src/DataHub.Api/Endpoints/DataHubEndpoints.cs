@@ -182,7 +182,7 @@ public static class DataHubEndpoints
         return errors.Count == 0;
     }
 
-    private static Results<Ok<PriceListResponse>, ValidationProblem, ProblemHttpResult> GetPrices(
+    internal static Results<Ok<PriceListResponse>, ValidationProblem, ProblemHttpResult> GetPrices(
         [AsParameters] PriceQueryParameters parameters,
         PriceReadService reader,
         IOptions<DataHubOptions> options,
@@ -192,8 +192,19 @@ public static class DataHubEndpoints
             return TypedResults.ValidationProblem(errors);
         if (!reader.HasSource(query.SourceId))
             return UnknownSource(query.SourceId);
-        return TypedResults.Ok(reader.Read(query, status, cancellationToken));
+        try
+        {
+            return TypedResults.Ok(reader.Read(query, status, cancellationToken));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return ClientClosedRequest();
+        }
     }
+
+    // Client 中途取消（例如前端 abort 舊 polling），response 唔會被讀取；當正常結果處理，避免 unhandled exception。
+    private static ProblemHttpResult ClientClosedRequest() => TypedResults.Problem(
+        title: "Client closed request", statusCode: StatusCodes.Status499ClientClosedRequest);
 
     private static IResult ExportPrices(
         [AsParameters] PriceQueryParameters parameters,
@@ -223,10 +234,24 @@ public static class DataHubEndpoints
             return TypedResults.Problem(title: "Export row limit exceeded", detail: ex.Message,
                 statusCode: StatusCodes.Status422UnprocessableEntity);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return ClientClosedRequest();
+        }
 
         var stamp = data.ServerTimeUtc.ToUniversalTime().ToString("yyyyMMddTHHmmssfff'Z'", CultureInfo.InvariantCulture);
         var filename = $"prices-{(all ? "all" : "page")}-{stamp}.csv";
-        return Results.Stream(stream => PricesCsv.WriteAsync(stream, data.Items, cancellationToken),
+        return Results.Stream(async stream =>
+            {
+                try
+                {
+                    await PricesCsv.WriteAsync(stream, data.Items, cancellationToken);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    // Client 中途取消下載；冇人會讀到餘下內容。
+                }
+            },
             contentType: "text/csv; charset=utf-8", fileDownloadName: filename);
     }
 

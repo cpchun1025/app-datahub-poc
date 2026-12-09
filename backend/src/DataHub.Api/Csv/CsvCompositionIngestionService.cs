@@ -21,13 +21,19 @@ public sealed class CsvCompositionIngestionService(
 
         var path = CsvSpotSourceAdapter.ResolvePath(environment.ContentRootPath, _config.CompositionPath!);
         var failures = 0;
-        while (!stoppingToken.IsCancellationRequested)
+        try
         {
-            var imported = await TryImportOnceAsync(path, stoppingToken);
-            failures = imported ? 0 : Math.Min(failures + 1, 16);
-            var multiplier = imported ? 1 : Math.Pow(2, failures - 1);
-            var seconds = Math.Min(60, _config.PollIntervalSeconds * multiplier);
-            await Task.Delay(TimeSpan.FromSeconds(seconds), time, stoppingToken);
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                var imported = await TryImportOnceAsync(path, stoppingToken);
+                failures = imported ? 0 : Math.Min(failures + 1, 16);
+                var multiplier = imported ? 1 : Math.Pow(2, failures - 1);
+                var seconds = Math.Min(60, _config.PollIntervalSeconds * multiplier);
+                await Task.Delay(TimeSpan.FromSeconds(seconds), time, stoppingToken);
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
         }
     }
 
